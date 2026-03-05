@@ -115,10 +115,12 @@ public sealed class SaleRepositoryImpl(
 
             var ventaId = Convert.ToInt32(await cmdVenta.ExecuteScalarAsync(cancellationToken));
 
-            // 2. Insertar Detalles
+            // 2. Insertar Detalles y Actualizar Stock
             const string sqlDetalle = @"
                 INSERT INTO DetalleVenta (VentaID, ProductoID, PrecioUnitario, Cantidad, TotalDetalle)
-                VALUES (@ventaId, @productoId, @precio, @cantidad, @totalDetalle)";
+                VALUES (@ventaId, @productoId, @precio, @cantidad, @totalDetalle);
+                
+                UPDATE Producto SET Stock = Stock - @cantidad WHERE ProductoID = @productoId;";
 
             foreach (var d in details)
             {
@@ -147,14 +149,66 @@ public sealed class SaleRepositoryImpl(
     {
         using var connection = (SqlConnection)connectionFactory.CreateConnection();
         await connection.OpenAsync(cancellationToken);
-        
-        const string sql = "UPDATE Venta SET Estatus = @estatus WHERE VentaID = @id";
-        using var command = new SqlCommand(sql, connection);
-        command.Parameters.AddWithValue("@id", sale.SaleID);
-        command.Parameters.AddWithValue("@estatus", (byte)sale.Status);
+        using var transaction = connection.BeginTransaction();
 
-        var rows = await command.ExecuteNonQueryAsync(cancellationToken);
-        return rows > 0;
+        try
+        {
+            // Obtener el estado actual antes de actualizar
+            const string sqlCheck = "SELECT Estatus FROM Venta WHERE VentaID = @id";
+            using var cmdCheck = new SqlCommand(sqlCheck, connection, transaction);
+            cmdCheck.Parameters.AddWithValue("@id", sale.SaleID);
+            var currentStatus = (byte)await cmdCheck.ExecuteScalarAsync(cancellationToken);
+
+            // 1. Actualizar estado de la venta
+            const string sqlUpdate = "UPDATE Venta SET Estatus = @estatus WHERE VentaID = @id";
+            using var command = new SqlCommand(sqlUpdate, connection, transaction);
+            command.Parameters.AddWithValue("@id", sale.SaleID);
+            command.Parameters.AddWithValue("@estatus", (byte)sale.Status);
+            var rows = await command.ExecuteNonQueryAsync(cancellationToken);
+
+            // 2. Si se cancela y no estaba cancelada antes, devolver stock
+            if (sale.Status == SaleStatus.Cancelled && currentStatus != (byte)SaleStatus.Cancelled)
+            {
+                var detalles = await GetDetallesInternalAsync(sale.SaleID, connection, transaction, cancellationToken);
+                const string sqlRestock = "UPDATE Producto SET Stock = Stock + @cantidad WHERE ProductoID = @productoId";
+                
+                foreach (var d in detalles)
+                {
+                    using var cmdRestock = new SqlCommand(sqlRestock, connection, transaction);
+                    cmdRestock.Parameters.AddWithValue("@cantidad", d.Cantidad);
+                    cmdRestock.Parameters.AddWithValue("@productoId", d.ProductoID);
+                    await cmdRestock.ExecuteNonQueryAsync(cancellationToken);
+                }
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+            return rows > 0;
+        }
+        catch
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            throw;
+        }
+    }
+
+    private async Task<List<DetalleVentaEntity>> GetDetallesInternalAsync(int ventaId, SqlConnection conn, SqlTransaction trans, CancellationToken ct)
+    {
+        const string sql = "SELECT DetalleID, VentaID, ProductoID, PrecioUnitario, Cantidad, TotalDetalle FROM DetalleVenta WHERE VentaID = @ventaId";
+        using var command = new SqlCommand(sql, conn, trans);
+        command.Parameters.AddWithValue("@ventaId", ventaId);
+
+        var list = new List<DetalleVentaEntity>();
+        using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            list.Add(new DetalleVentaEntity(reader.GetInt32(0), reader.GetInt32(1), reader.GetInt32(2))
+            {
+                PrecioUnitario = reader.GetDecimal(3),
+                Cantidad = reader.GetInt32(4),
+                TotalDetalle = reader.GetDecimal(5)
+            });
+        }
+        return list;
     }
 
     // --- Helpers de Mapeo e Hidratación (AOT Compatible) ---

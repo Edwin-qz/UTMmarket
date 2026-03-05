@@ -4,7 +4,11 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Configuration;
 using UTM_Market.Infrastructure.DependencyInjection;
 using UTM_Market.Application.DependencyInjection;
+using UTM_Market.Application.Customers;
+using UTM_Market.Application.Sales;
 using UTM_Market.Core.UseCases.Products;
+using UTM_Market.Core.UseCases.Sales;
+using UTM_Market.Core.Repositories;
 using UTM_Market.Core.Entities;
 using System.Globalization;
 
@@ -20,6 +24,14 @@ if (builder.Environment.IsDevelopment())
 builder.Logging.ClearProviders();
 builder.Logging.AddConsole();
 
+// Diagnostic: Print all configuration keys
+Console.WriteLine("--- Configuration Keys ---");
+foreach (var config in builder.Configuration.AsEnumerable())
+{
+    Console.WriteLine($"{config.Key} = {config.Value}");
+}
+Console.WriteLine("--------------------------");
+
 // 2. Registro de Capas (DI)
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddApplication();
@@ -29,33 +41,20 @@ using IHost host = builder.Build();
 // --- Orquestador Principal de Consola ---
 
 Console.Clear();
-Console.WriteLine("""
-    ====================================================
-               UTM MARKET - RETAIL SYSTEM 2025
-    ====================================================
-    """);
-
-// Carga automática inicial de datos
-using (var initialScope = host.Services.CreateScope())
-{
-    Console.WriteLine("Connecting to Somee SQL Server... Please wait.");
-    await ListAllProducts(initialScope.ServiceProvider.GetRequiredService<IGetAllProductsUseCase>());
-}
+Console.WriteLine("====================================================");
+Console.WriteLine("           UTM MARKET - RETAIL SYSTEM 2025");
+Console.WriteLine("====================================================");
 
 bool exitRequested = false;
 
 while (!exitRequested)
 {
-    Console.WriteLine("""
-
-    MAIN MENU:
-    1. List all products
-    2. Search product by ID
-    3. Register new product
-    4. Exit
-    
-    Select an option: 
-    """);
+    Console.WriteLine("\nMAIN MENU:");
+    Console.WriteLine("1. Manage Products");
+    Console.WriteLine("2. Manage Customers");
+    Console.WriteLine("3. Manage Sales");
+    Console.WriteLine("4. Exit");
+    Console.WriteLine("\nSelect an option: ");
 
     var option = Console.ReadLine();
 
@@ -69,13 +68,13 @@ while (!exitRequested)
             switch (option)
             {
                 case "1":
-                    await ListAllProducts(services.GetRequiredService<IGetAllProductsUseCase>());
+                    await ShowProductMenu(services);
                     break;
                 case "2":
-                    await SearchProductById(services.GetRequiredService<IGetProductByIdUseCase>());
+                    await CustomerConsoleUI.ShowMenuAsync(services);
                     break;
                 case "3":
-                    await RegisterProduct(services.GetRequiredService<ICreateProductUseCase>());
+                    await ShowSaleMenu(services);
                     break;
                 case "4":
                     exitRequested = true;
@@ -95,6 +94,86 @@ while (!exitRequested)
 }
 
 Console.WriteLine("Closing system. Goodbye!");
+
+// --- Sub-Menús y Orquestadores ---
+
+async Task ShowProductMenu(IServiceProvider services)
+{
+    bool back = false;
+    while (!back)
+    {
+        Console.WriteLine("\nPRODUCT MANAGEMENT:");
+        Console.WriteLine("1. List all products");
+        Console.WriteLine("2. Search product by ID");
+        Console.WriteLine("3. Register new product");
+        Console.WriteLine("4. Back");
+        Console.WriteLine("\nSelect an option: ");
+
+        var opt = Console.ReadLine();
+        switch (opt)
+        {
+            case "1":
+                await ListAllProducts(services.GetRequiredService<IGetAllProductsUseCase>());
+                break;
+            case "2":
+                await SearchProductById(services.GetRequiredService<IGetProductByIdUseCase>());
+                break;
+            case "3":
+                await RegisterProduct(services.GetRequiredService<ICreateProductUseCase>());
+                break;
+            case "4":
+                back = true;
+                break;
+            default:
+                Console.WriteLine("Invalid option.");
+                break;
+        }
+    }
+}
+
+async Task ShowSaleMenu(IServiceProvider services)
+{
+    bool back = false;
+    while (!back)
+    {
+        Console.WriteLine("\nSALES MANAGEMENT:");
+        Console.WriteLine("1. List all sales");
+        Console.WriteLine("2. Search sale by ID");
+        Console.WriteLine("3. Search sales by filter (Dates/Folio/Status)");
+        Console.WriteLine("4. Register new sale");
+        Console.WriteLine("5. Update sale status");
+        Console.WriteLine("6. Back");
+        Console.WriteLine("\nSelect an option: ");
+
+        var opt = Console.ReadLine();
+        switch (opt)
+        {
+            case "1":
+                await ListAllSales(services.GetRequiredService<IFetchAllSalesUseCase>());
+                break;
+            case "2":
+                await SearchSaleById(services.GetRequiredService<IFetchSaleByIdUseCase>());
+                break;
+            case "3":
+                await SearchSalesByFilter(services.GetRequiredService<IFetchSalesByFilterUseCase>());
+                break;
+            case "4":
+                await RegisterSale(
+                    services.GetRequiredService<ICreateSaleUseCase>(),
+                    services.GetRequiredService<IGetProductByIdUseCase>());
+                break;
+            case "5":
+                await UpdateSaleStatus(services.GetRequiredService<IUpdateSaleStatusUseCase>());
+                break;
+            case "6":
+                back = true;
+                break;
+            default:
+                Console.WriteLine("Invalid option.");
+                break;
+        }
+    }
+}
 
 // --- Métodos de Soporte de UX ---
 
@@ -154,6 +233,116 @@ async Task RegisterProduct(ICreateProductUseCase useCase)
 
     int newId = await useCase.ExecuteAsync(newProduct);
     Console.WriteLine($"\nProduct registered successfully with ID: {newId}");
+}
+
+async Task ListAllSales(IFetchAllSalesUseCase useCase)
+{
+    Console.WriteLine("\n--- Sales History ---");
+    Console.WriteLine($"{"ID",-5} | {"Folio",-15} | {"Date",-20} | {"Status",-12} | {"Total",-10}");
+    Console.WriteLine(new string('-', 75));
+
+    await foreach (var sale in useCase.ExecuteAsync())
+    {
+        Console.WriteLine($"{sale.SaleID,-5} | {sale.Folio,-15} | {sale.SaleDate,-20:g} | {sale.Status,-12} | {sale.TotalSale,10:C}");
+    }
+}
+
+async Task SearchSaleById(IFetchSaleByIdUseCase useCase)
+{
+    int id = ReadInt("\nEnter Sale ID: ");
+    var sale = await useCase.ExecuteAsync(id);
+
+    if (sale == null)
+    {
+        Console.WriteLine("Sale not found.");
+        return;
+    }
+
+    Console.WriteLine($"\nFolio: {sale.Folio} - Date: {sale.SaleDate} - Status: {sale.Status} - Total: {sale.TotalSale:C}");
+    foreach (var detail in sale.Details)
+    {
+        Console.WriteLine($"  - {detail.Product.Name} x {detail.Quantity} (@{detail.UnitPrice:C}) = {detail.TotalDetail:C}");
+    }
+}
+
+async Task SearchSalesByFilter(IFetchSalesByFilterUseCase useCase)
+{
+    Console.WriteLine("\n--- Filtered Sales Search ---");
+    
+    Console.Write("Start Date (yyyy-mm-dd, blank to skip): ");
+    DateTime? startDate = DateTime.TryParse(Console.ReadLine(), out var sd) ? sd : null;
+    
+    Console.Write("End Date (yyyy-mm-dd, blank to skip): ");
+    DateTime? endDate = DateTime.TryParse(Console.ReadLine(), out var ed) ? ed : null;
+
+    Console.Write("Folio contains (blank to skip): ");
+    string? folio = Console.ReadLine();
+    if (string.IsNullOrWhiteSpace(folio)) folio = null;
+
+    Console.Write("Status (1: Pending, 2: Completed, 3: Cancelled, Enter: All): ");
+    string statusInput = Console.ReadLine() ?? "";
+    SaleStatus? status = statusInput switch { "1" => SaleStatus.Pending, "2" => SaleStatus.Completed, "3" => SaleStatus.Cancelled, _ => null };
+
+    var filter = new SaleFilter(startDate, endDate) { Folio = folio, Status = status };
+
+    Console.WriteLine($"\n{"ID",-5} | {"Folio",-15} | {"Date",-20} | {"Status",-12} | {"Total",-10}");
+    Console.WriteLine(new string('-', 75));
+
+    await foreach (var sale in useCase.ExecuteAsync(filter))
+    {
+        Console.WriteLine($"{sale.SaleID,-5} | {sale.Folio,-15} | {sale.SaleDate,-20:g} | {sale.Status,-12} | {sale.TotalSale,10:C}");
+    }
+}
+
+async Task RegisterSale(ICreateSaleUseCase saleUseCase, IGetProductByIdUseCase productUseCase)
+{
+    Console.WriteLine("\n--- New Sale Registration ---");
+    string folio = "SL-" + DateTime.Now.Ticks.ToString().Substring(10);
+    var sale = new Sale(0, folio);
+
+    bool adding = true;
+    while (adding)
+    {
+        int productId = ReadInt("Product ID to add: ");
+        var product = await productUseCase.ExecuteAsync(productId);
+
+        if (product == null)
+        {
+            Console.WriteLine("Product not found.");
+        }
+        else
+        {
+            int qty = ReadInt($"Quantity (Stock: {product.Stock}): ");
+            sale.AddDetail(product, qty);
+            Console.WriteLine($"Added: {product.Name} x {qty}");
+        }
+
+        Console.Write("Add another item? (y/n): ");
+        adding = Console.ReadLine()?.ToLower() == "y";
+    }
+
+    if (sale.Details.Count > 0)
+    {
+        Console.WriteLine($"\nTotal Sale: {sale.TotalSale:C}");
+        Console.Write("Confirm sale? (y/n): ");
+        if (Console.ReadLine()?.ToLower() == "y")
+        {
+            var result = await saleUseCase.ExecuteAsync(sale);
+            Console.WriteLine($"[SUCCESS] Sale registered with ID: {result.SaleID}");
+        }
+    }
+}
+
+async Task UpdateSaleStatus(IUpdateSaleStatusUseCase useCase)
+{
+    int id = ReadInt("\nEnter Sale ID: ");
+    Console.Write("New Status (2: Completed, 3: Cancelled): ");
+    string opt = Console.ReadLine() ?? "";
+    SaleStatus status = opt == "2" ? SaleStatus.Completed : SaleStatus.Cancelled;
+
+    bool success = await useCase.ExecuteAsync(id, status);
+    if (success) Console.WriteLine("[SUCCESS] Sale status updated.");
+    else Console.WriteLine("[ERROR] Failed to update status.");
 }
 
 decimal ReadDecimal(string prompt)

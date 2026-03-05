@@ -9,7 +9,7 @@
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
 
-USE developer_utm_ascp;
+USE developer_utm_EEQZ;
 GO
 
 -- 1. Tabla: Producto

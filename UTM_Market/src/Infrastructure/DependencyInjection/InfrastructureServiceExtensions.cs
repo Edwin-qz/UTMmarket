@@ -22,6 +22,7 @@ public static class InfrastructureServiceExtensions
         // Registro de Repositorios (AOT Compatible)
         services.AddScoped<IProductRepository, ProductRepositoryImpl>();
         services.AddScoped<ISaleRepository, SaleRepositoryImpl>();
+        services.AddScoped<ICustomerRepository, CustomerRepositoryImpl>();
 
         return services;
     }
